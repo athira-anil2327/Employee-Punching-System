@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Dashboard</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f0f2f5; margin: 0; padding: 2rem; }
+        .login-container, .dashboard-container { background: white; padding: 2rem; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); text-align: center; margin: auto; }
+        .login-container { width: 350px; }
+        .dashboard-container { width: 90%; max-width: 800px; display: none; }
+        input { width: 90%; padding: 10px; margin-bottom: 1rem; border: 1px solid #ccc; border-radius: 4px; font-size: 1rem; }
+        button { padding: 10px 20px; background-color: #007bff; color: white; border: none; border-radius: 4px; font-size: 1rem; cursor: pointer; }
+        #calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 1rem; }
+        .day, .day-name { aspect-ratio: 1 / 1; display: flex; justify-content: center; align-items: center; border-radius: 4px; }
+        .day-name { font-weight: bold; }
+        .day { background-color: #eee; position: relative; }
+        .day-number { position: absolute; top: 3px; left: 5px; font-size: 0.75rem; color: #6c757d; }
+        .day-status { font-size: 1.75rem; font-weight: bold; }
+        .day.present { background-color: #28a745; color: white; }
+        .day.half-day { background-color: #ffc107; color: #333; }
+        .day.absent { background-color: #dc3545; color: white; }
+        .day.present .day-number, .day.absent .day-number { color: rgba(255, 255, 255, 0.7); }
+        .day.half-day .day-number { color: rgba(0, 0, 0, 0.5); }
+        .stats { margin-top: 1.5rem; font-size: 1.2rem; }
+        .percent-green { color: #28a745; font-weight: bold; }
+        .percent-yellow { color: #ffc107; font-weight: bold; }
+        .percent-red { color: #dc3545; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="login-container" id="login-view">
+        <h2>Student Dashboard Login</h2>
+        <input type="text" id="pin" placeholder="Enter Your PIN">
+        <input type="password" id="password" placeholder="Enter Your Password">
+        <button onclick="handleLogin()">Login</button>
+        <p id="login-error" style="color: red;"></p>
+    </div>
+
+    <div class="dashboard-container" id="dashboard-view">
+        <h2 id="dashboard-title">Your Attendance</h2>
+        <div id="calendar-header"></div>
+        <div id="calendar"></div>
+        <div class="stats" id="stats-display"></div>
+    </div>
+
+<script>
+    const loginView = document.getElementById('login-view');
+    const dashboardView = document.getElementById('dashboard-view');
+    let currentStudentId = null;
+    let currentStudentName = null;
+
+    async function handleLogin() {
+        const pin = document.getElementById('pin').value;
+        const password = document.getElementById('password').value;
+        
+        const response = await fetch('http://127.0.0.1:5000/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin: pin, password: password })
+        });
+        
+        const data = await response.json();
+        if (data.success) {
+            currentStudentId = data.student_id;
+            currentStudentName = data.name;
+            loginView.style.display = 'none';
+            dashboardView.style.display = 'block';
+            loadDashboard();
+        } else {
+            document.getElementById('login-error').textContent = data.error;
+        }
+    }
+
+    async function loadDashboard() {
+        document.getElementById('dashboard-title').textContent = `${currentStudentName}'s Attendance`;
+        const now = new Date();
+        const month = now.getMonth() + 1;
+        const year = now.getFullYear();
+
+        const response = await fetch('http://127.0.0.1:5000/attendance_data', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ student_id: currentStudentId, year: year, month: month })
+        });
+
+        const attendanceData = await response.json();
+        generateCalendar(year, month, attendanceData);
+        calculateStats(year, month, attendanceData);
+    }
+
+    function generateCalendar(year, month, data) {
+        const calendar = document.getElementById('calendar');
+        const header = document.getElementById('calendar-header');
+        calendar.innerHTML = '';
+        
+        const date = new Date(year, month - 1, 1);
+        header.textContent = date.toLocaleString('default', { month: 'long', year: 'numeric' });
+
+        const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        daysOfWeek.forEach(day => {
+            calendar.innerHTML += `<div class="day-name">${day}</div>`;
+        });
+
+        const firstDayIndex = date.getDay();
+        for (let i = 0; i < firstDayIndex; i++) {
+            calendar.innerHTML += `<div></div>`;
+        }
+        
+        const daysInMonth = new Date(year, month, 0).getDate();
+        const attendanceMap = new Map(data.map(item => [item.day, item]));
+
+        for (let day = 1; day <= daysInMonth; day++) {
+            let statusLetter = '';
+            let cssClass = 'day';
+            let titleText = '';
+
+            if (attendanceMap.has(day)) {
+                const record = attendanceMap.get(day);
+                const status = record.status;
+                if (record.punch_in && record.punch_out) {
+                    titleText = `Punch In: ${record.punch_in}\nPunch Out: ${record.punch_out}`;
+                }
+                if (status === 'Full Day') { statusLetter = 'P'; cssClass += ' present'; }
+                else if (status === 'First Half' || status === 'Second Half') { statusLetter = 'H'; cssClass += ' half-day'; }
+                else if (status === 'Absent') { statusLetter = 'A'; cssClass += ' absent'; }
+            }
+            const dayContent = `<span class="day-number">${day}</span><span class="day-status">${statusLetter}</span>`;
+            calendar.innerHTML += `<div class="${cssClass}" title="${titleText}">${dayContent}</div>`;
+        }
+    }
+
+    function calculateStats(year, month, data) {
+        let attendedHours = 0;
+        data.forEach(item => {
+            if (item.status === 'Full Day') attendedHours += 6;
+            else if (item.status === 'First Half' || status === 'Second Half') attendedHours += 3;
+        });
+
+        const totalWorkingDays = 22;
+        const totalPossibleHours = totalWorkingDays * 6;
+        const percentage = totalPossibleHours > 0 ? (attendedHours / totalPossibleHours) * 100 : 0;
+        
+        let percentClass = 'percent-red';
+        if (percentage >= 90) percentClass = 'percent-green';
+        else if (percentage >= 75) percentClass = 'percent-yellow';
+
+        const statsDisplay = document.getElementById('stats-display');
+        statsDisplay.innerHTML = `Monthly Attendance: <span class="${percentClass}">${percentage.toFixed(1)}%</span>`;
+    }
+</script>
+</body>
+</html>
